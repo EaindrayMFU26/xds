@@ -52,6 +52,11 @@ type Snapshotter struct {
 	// (for `xds://<localCluster>/foo`). Empty means local-only emission.
 	localCluster string
 
+	// namespaces, when non-empty, limits the Services and Endpoints watched
+	// to these namespaces, with one list/watch per namespace. Empty means a
+	// single list/watch across every namespace.
+	namespaces []string
+
 	client         kubernetes.Interface
 	servicesCache  cache.SnapshotCache
 	endpointsCache cache.SnapshotCache
@@ -65,7 +70,7 @@ type Snapshotter struct {
 	kubeEventCounter        metric.Int64Counter
 }
 
-func New(client kubernetes.Interface, localCluster string) *Snapshotter {
+func New(client kubernetes.Interface, localCluster string, namespaces []string) *Snapshotter {
 	servicesCache := cache.NewSnapshotCache(false, EmptyNodeID{}, Logger)
 	endpointsCache := cache.NewSnapshotCache(false, EmptyNodeID{}, Logger)
 	muxCache := cache.MuxCache{
@@ -84,6 +89,7 @@ func New(client kubernetes.Interface, localCluster string) *Snapshotter {
 	ss := &Snapshotter{
 		ResyncPeriod: 10 * time.Minute,
 		localCluster: localCluster,
+		namespaces:   namespaces,
 
 		client:         client,
 		servicesCache:  servicesCache,

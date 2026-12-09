@@ -38,6 +38,10 @@ pods.
 - `--statsinterval=<seconds>` (default `300`): load reporting service stats update interval.
 - `--local-cluster=<name>` (default unset): when set, the server emits each resource under both its bare local name and
   `xdstp://<name>/...` (gRPC A47 federation). Leave unset for local-only emission. See [Federation](#federation-xdstp-authorities) below.
+- `--namespaces=<ns1,ns2>` (default unset): when set, the server only watches Services and Endpoints in these
+  namespaces, so services in other namespaces are not served. Leave unset to watch all namespaces. With this flag, the
+  server only needs read access in the listed namespaces: instead of granting the ClusterRole cluster-wide, bind it in
+  each listed namespace with a RoleBinding, as in [rolebinding.yml](rolebinding.yml).
 
 ### Usage with Nix
 

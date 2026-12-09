@@ -28,34 +28,31 @@ type endpointCacheItem struct {
 }
 
 // endpointResourceCache is read and written without locking. Safe because
-// every call site lives on the single startEndpoints emit goroutine — the
-// reflector calls the UndeltaStore onChange callback serially. If a future
-// change calls kubeEndpointToResources from multiple goroutines, this needs
-// to grow a mutex.
+// every call site lives in the startEndpoints emit callback, and
+// newNamespacedWatch serializes those calls even when each namespace has its
+// own reflector goroutine. If a future change calls kubeEndpointToResources
+// from anywhere else, this needs to grow a mutex.
 
 func (s *Snapshotter) startEndpoints(ctx context.Context) error {
 	emit := func() {}
 
-	store := k8scache.NewUndeltaStore(func(v []interface{}) {
-		emit()
-	}, k8scache.DeletionHandlingMetaNamespaceKeyFunc)
-
-	reflector := k8scache.NewReflector(&k8scache.ListWatch{
-		ListWithContextFunc: func(ctx context.Context, options metav1.ListOptions) (runtime.Object, error) {
-			return s.client.CoreV1().Endpoints("").List(ctx, options)
+	kubeWatch := newNamespacedWatch(s.namespaces, &corev1.Endpoints{}, s.ResyncPeriod, //nolint:staticcheck // We use deprecated API to support legacy Kubernetes
+		func(ctx context.Context, namespace string, options metav1.ListOptions) (runtime.Object, error) {
+			return s.client.CoreV1().Endpoints(namespace).List(ctx, options)
 		},
-		WatchFuncWithContext: func(ctx context.Context, options metav1.ListOptions) (watch.Interface, error) {
-			return s.client.CoreV1().Endpoints("").Watch(ctx, options)
+		func(ctx context.Context, namespace string, options metav1.ListOptions) (watch.Interface, error) {
+			return s.client.CoreV1().Endpoints(namespace).Watch(ctx, options)
 		},
-	}, &corev1.Endpoints{}, store, s.ResyncPeriod) //nolint:staticcheck // We use deprecated API to support legacy Kubernetes
+		func() { emit() },
+	)
 
 	var lastSnapshotHash uint64
 
 	emit = func() {
-		version := reflector.LastSyncResourceVersion()
+		version := kubeWatch.LastSyncResourceVersion()
 		s.kubeEventCounter.Add(ctx, 1, metric.WithAttributes(meter.ResourceAttrKey.String("endpoints")))
 
-		endpoints := sliceToEndpoints(store.List())
+		endpoints := sliceToEndpoints(kubeWatch.List())
 
 		var endpointsResources []types.Resource
 		for _, n := range s.namers() {
@@ -84,7 +81,7 @@ func (s *Snapshotter) startEndpoints(ctx context.Context) error {
 		s.endpointsCache.SetSnapshot(ctx, "", snapshot)
 	}
 
-	reflector.Run(ctx.Done())
+	kubeWatch.Run(ctx.Done())
 	return nil
 }
 

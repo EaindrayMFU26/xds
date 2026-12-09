@@ -24,7 +24,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/watch"
-	k8scache "k8s.io/client-go/tools/cache"
 	"k8s.io/klog/v2"
 )
 
@@ -33,26 +32,23 @@ func (s *Snapshotter) startServices(ctx context.Context) error {
 		klog.Warning("emit before ready")
 	}
 
-	store := k8scache.NewUndeltaStore(func(v []interface{}) {
-		emit()
-	}, k8scache.DeletionHandlingMetaNamespaceKeyFunc)
-
-	reflector := k8scache.NewReflector(&k8scache.ListWatch{
-		ListWithContextFunc: func(ctx context.Context, options metav1.ListOptions) (runtime.Object, error) {
-			return s.client.CoreV1().Services("").List(ctx, options)
+	kubeWatch := newNamespacedWatch(s.namespaces, &corev1.Service{}, s.ResyncPeriod,
+		func(ctx context.Context, namespace string, options metav1.ListOptions) (runtime.Object, error) {
+			return s.client.CoreV1().Services(namespace).List(ctx, options)
 		},
-		WatchFuncWithContext: func(ctx context.Context, options metav1.ListOptions) (watch.Interface, error) {
-			return s.client.CoreV1().Services("").Watch(ctx, options)
+		func(ctx context.Context, namespace string, options metav1.ListOptions) (watch.Interface, error) {
+			return s.client.CoreV1().Services(namespace).Watch(ctx, options)
 		},
-	}, &corev1.Service{}, store, s.ResyncPeriod)
+		func() { emit() },
+	)
 
 	var lastSnapshotHash uint64
 
 	emit = func() {
-		version := reflector.LastSyncResourceVersion()
+		version := kubeWatch.LastSyncResourceVersion()
 		s.kubeEventCounter.Add(ctx, 1, metric.WithAttributes(meter.ResourceAttrKey.String("services")))
 
-		services := sliceToService(store.List())
+		services := sliceToService(kubeWatch.List())
 		merged, apiGatewayStats := buildServiceResources(services, s.namers())
 
 		resourcesByType := resourcesToMap(merged)
@@ -78,7 +74,7 @@ func (s *Snapshotter) startServices(ctx context.Context) error {
 		s.servicesCache.SetSnapshot(ctx, "", snapshot)
 	}
 
-	reflector.Run(ctx.Done())
+	kubeWatch.Run(ctx.Done())
 	return nil
 }
 

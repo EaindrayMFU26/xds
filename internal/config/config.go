@@ -1,6 +1,9 @@
 package config
 
-import "flag"
+import (
+	"flag"
+	"strings"
+)
 
 // Config carries runtime knobs parsed from CLI flags. New flags should be
 // added here and surfaced via ParseFlags so DI can consume a single value.
@@ -15,6 +18,10 @@ type Config struct {
 	// URLs). Leave empty to disable xdstp emission and preserve local-only
 	// behavior.
 	LocalCluster string
+
+	// Namespaces, when non-empty, limits the server to Services and Endpoints
+	// in these namespaces. Leave empty to watch every namespace.
+	Namespaces []string
 }
 
 // ParseFlags registers the server's CLI flags on flag.CommandLine and parses
@@ -32,4 +39,24 @@ func ParseFlags() Config {
 func RegisterFlags(fs *flag.FlagSet, cfg *Config) {
 	fs.Int64Var(&cfg.StatsIntervalSeconds, "statsinterval", 300, "stats update interval in seconds")
 	fs.StringVar(&cfg.LocalCluster, "local-cluster", "", "xdstp authority this server is authoritative for; when set, resources are also emitted under xdstp://<name>/...")
+	fs.Func("namespaces", "comma-separated namespaces to watch Services and Endpoints in; when unset, all namespaces are watched", func(value string) error {
+		cfg.Namespaces = parseNamespaces(value)
+		return nil
+	})
+}
+
+// parseNamespaces splits a comma-separated list of namespaces, dropping
+// blanks and duplicates.
+func parseNamespaces(value string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, namespace := range strings.Split(value, ",") {
+		namespace = strings.TrimSpace(namespace)
+		if namespace == "" || seen[namespace] {
+			continue
+		}
+		seen[namespace] = true
+		out = append(out, namespace)
+	}
+	return out
 }

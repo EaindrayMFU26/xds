@@ -19,12 +19,19 @@ import (
 // available, or the deadline expires. Returns the snapshot or fails the test.
 func waitForSnapshot(t *testing.T, c cache.SnapshotCache, expectedNames ...string) cache.ResourceSnapshot {
 	t.Helper()
+	return waitForResources(t, c, resource.ListenerType, expectedNames...)
+}
+
+// waitForResources polls c until its snapshot has every expected resource of
+// typeURL, or the deadline expires. Returns the snapshot or fails the test.
+func waitForResources(t *testing.T, c cache.SnapshotCache, typeURL string, expectedNames ...string) cache.ResourceSnapshot {
+	t.Helper()
 
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
 		snap, err := c.GetSnapshot("")
 		if err == nil && snap != nil {
-			items := snap.GetResources(resource.ListenerType)
+			items := snap.GetResources(typeURL)
 			missing := false
 			for _, name := range expectedNames {
 				if _, ok := items[name]; !ok {
@@ -39,7 +46,7 @@ func waitForSnapshot(t *testing.T, c cache.SnapshotCache, expectedNames ...strin
 		time.Sleep(20 * time.Millisecond)
 	}
 
-	t.Fatalf("snapshot did not contain all expected listeners %v within deadline", expectedNames)
+	t.Fatalf("snapshot did not contain all expected %s resources %v within deadline", typeURL, expectedNames)
 	return nil
 }
 
@@ -62,7 +69,7 @@ func TestSnapshotter_DualEmission_StoresBothLocalAndXDSTPResources(t *testing.T)
 	}
 
 	client := fake.NewClientset(kubeSvc, kubeEp)
-	s := New(client, "alpha")
+	s := New(client, "alpha", nil)
 
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -104,7 +111,7 @@ func TestSnapshotter_LocalOnlyMode_StoresOnlyLocalResources(t *testing.T) {
 	}
 
 	client := fake.NewClientset(kubeSvc)
-	s := New(client, "")
+	s := New(client, "", nil)
 
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -119,4 +126,53 @@ func TestSnapshotter_LocalOnlyMode_StoresOnlyLocalResources(t *testing.T) {
 	for name := range listeners {
 		assert.NotContains(t, name, "xdstp://", "local-only mode must not emit xdstp resources")
 	}
+}
+
+// newThreeNamespacesClient returns a fake clientset with the same Service and
+// Endpoints in namespaces team-a, team-b and team-c.
+func newThreeNamespacesClient() *fake.Clientset {
+	return fake.NewClientset(
+		makeService("foo", "team-a", "grpc", 50051),
+		makeService("foo", "team-b", "grpc", 50051),
+		makeService("foo", "team-c", "grpc", 50051),
+		makeEndpoints("foo", "team-a", "10.0.0.1", "grpc", 50051),
+		makeEndpoints("foo", "team-b", "10.0.0.2", "grpc", 50051),
+		makeEndpoints("foo", "team-c", "10.0.0.3", "grpc", 50051),
+	)
+}
+
+func TestSnapshotter_Namespaces_WatchesOnlyListedNamespaces(t *testing.T) {
+	client := newThreeNamespacesClient()
+	s := New(client, "", []string{"team-a", "team-b"})
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	go func() { _ = s.Start(ctx) }()
+
+	services := waitForSnapshot(t, s.servicesCache, "foo.team-a:50051", "foo.team-b:50051")
+	assert.NotContains(t, services.GetResources(resource.ListenerType), "foo.team-c:50051")
+
+	endpoints := waitForResources(t, s.endpointsCache, resource.EndpointType, "foo.team-a:grpc", "foo.team-b:grpc")
+	assert.NotContains(t, endpoints.GetResources(resource.EndpointType), "foo.team-c:grpc")
+
+	// Every list and watch must be namespaced, so a Role in each listed
+	// namespace is enough and no ClusterRole is needed.
+	for _, action := range client.Actions() {
+		assert.Contains(t, []string{"team-a", "team-b"}, action.GetNamespace(),
+			"%s %s must be namespaced", action.GetVerb(), action.GetResource().Resource)
+	}
+}
+
+func TestSnapshotter_Namespaces_WatchesAllNamespacesByDefault(t *testing.T) {
+	client := newThreeNamespacesClient()
+	s := New(client, "", nil)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	go func() { _ = s.Start(ctx) }()
+
+	waitForSnapshot(t, s.servicesCache, "foo.team-a:50051", "foo.team-b:50051", "foo.team-c:50051")
+	waitForResources(t, s.endpointsCache, resource.EndpointType, "foo.team-a:grpc", "foo.team-b:grpc", "foo.team-c:grpc")
 }

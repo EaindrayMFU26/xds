@@ -1,0 +1,16 @@
+# With --namespaces, grant the ClusterRole from clusterrole.yml in each listed
+# namespace only: create one of these RoleBindings per namespace instead of a
+# ClusterRoleBinding.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: xds
+  namespace: team-a # a namespace listed in --namespaces
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: xds
+subjects:
+  - kind: ServiceAccount
+    name: xds # the xDS server's ServiceAccount
+    namespace: xds # the namespace the xDS server runs in

@@ -25,7 +25,7 @@ var K8sXdsSet = wire.NewSet(
 
 func ProvideSnapshotter(ctx context.Context, k8sClient kubernetes.Interface, cfg config.Config) (*snapshot.Snapshotter, func()) {
 	stopCtx, stop := context.WithCancel(ctx)
-	snapshotter := snapshot.New(k8sClient, cfg.LocalCluster)
+	snapshotter := snapshot.New(k8sClient, cfg.LocalCluster, cfg.Namespaces)
 
 	go func() {
 		err := snapshotter.Start(stopCtx)
