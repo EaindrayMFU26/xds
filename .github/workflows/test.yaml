@@ -1,0 +1,36 @@
+name: Test
+on:
+  push:
+    branches: [master]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    name: go test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      # Same flags as `make test` (GOTESTFLAGS in makefile.mk)
+      - name: Test
+        run: go test -tags test -short -race ./...
+  lint:
+    name: golangci-lint
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      # Version matches .custom-gcl.yml; settings come from .golangci.yml
+      - name: Lint
+        uses: golangci/golangci-lint-action@v9
+        with:
+          version: v2.7.2
