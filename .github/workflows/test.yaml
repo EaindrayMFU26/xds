@@ -1,8 +1,7 @@
 name: Test
+# ci-check only: run on every push in the fork
 on:
   push:
-    branches: [master]
-  pull_request:
 permissions:
   contents: read
 jobs:
